@@ -1,0 +1,4 @@
+*backup*.json
+*备份*
+*.txt
+.DS_Store

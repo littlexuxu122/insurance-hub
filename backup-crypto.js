@@ -1,0 +1,9 @@
+/* File encryption only. No password or plaintext is sent to a server. */
+(function(root){
+ const enc=new TextEncoder(),dec=new TextDecoder();
+ const b64=b=>{let s='';for(const n of new Uint8Array(b))s+=String.fromCharCode(n);return btoa(s)};
+ const bytes=s=>{if(typeof s!=='string'||s.length>3000000)throw Error('备份格式不正确');return Uint8Array.from(atob(s),c=>c.charCodeAt(0))};
+ async function derive(password,salt){const base=await crypto.subtle.importKey('raw',enc.encode(password),'PBKDF2',false,['deriveKey']);return crypto.subtle.deriveKey({name:'PBKDF2',salt,iterations:600000,hash:'SHA-256'},base,{name:'AES-GCM',length:256},false,['encrypt','decrypt'])}
+ const api={async encrypt(data,password){if(password.length<12)throw Error('密码至少需要 12 个字符');const salt=crypto.getRandomValues(new Uint8Array(16)),iv=crypto.getRandomValues(new Uint8Array(12));const key=await derive(password,salt);const ciphertext=await crypto.subtle.encrypt({name:'AES-GCM',iv,additionalData:enc.encode('insurance-backup-v1')},key,enc.encode(JSON.stringify(data)));return {format:'insurance-backup',version:1,kdf:'PBKDF2-SHA256',iterations:600000,cipher:'AES-256-GCM',salt:b64(salt),iv:b64(iv),ciphertext:b64(ciphertext)}},async decrypt(data,password){if(data.format!=='insurance-backup'||data.version!==1||data.kdf!=='PBKDF2-SHA256'||data.iterations!==600000||data.cipher!=='AES-256-GCM')throw Error('不支持此加密备份格式');const salt=bytes(data.salt),iv=bytes(data.iv);if(salt.length!==16||iv.length!==12)throw Error('备份格式不正确');try{const key=await derive(password,salt);const plain=await crypto.subtle.decrypt({name:'AES-GCM',iv,additionalData:enc.encode('insurance-backup-v1')},key,bytes(data.ciphertext));return JSON.parse(dec.decode(plain))}catch{throw Error('密码不正确或备份文件已损坏；本机记录未改变')}}};
+ root.BackupCrypto=api;if(typeof module!=='undefined')module.exports=api;
+})(globalThis);
