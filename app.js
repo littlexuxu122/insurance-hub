@@ -83,5 +83,4 @@ window.insuranceSyncHooks={
  },
  apply(state){records=state.records;contracts=state.contracts;storageReadFailed=false;ContractUI.syncOpened();render()}
 };
-ContractUI.boot();
-window.InsuranceSync?.boot();
+ContractUI.boot({deferGate:window.InsuranceSync?.configured()}).then(()=>window.InsuranceSync?.boot());

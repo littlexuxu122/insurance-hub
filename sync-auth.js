@@ -7,7 +7,7 @@
    let saved;try{saved=JSON.parse(localStorage.getItem(this.key)||'null')}catch{}
    if(!saved?.token||saved.expiresAt<=Date.now()){localStorage.removeItem(this.key);return null}
    this.session=saved;
-   try{const result=await this.client().request('/api/auth/me');this.session.user=result.user;return this.session}catch(e){if(e.status===401){this.session=null;localStorage.removeItem(this.key);return null}this.session=null;throw e}
+   try{const result=await this.client().request('/api/auth/me');if(this.session!==saved)return this.session;saved.user=result.user;return saved}catch(e){if(this.session!==saved)return this.session;if(e.status===401){this.session=null;localStorage.removeItem(this.key);return null}this.session=null;throw e}
   }
   async login(username,password,register=false,invite=''){
    username=username.trim().toLowerCase();if(!/^[a-z0-9][a-z0-9_-]{2,31}$/.test(username))throw Error('用户名需为 3–32 位小写字母、数字、下划线或短横线。');
