@@ -16,7 +16,7 @@ test('full formal page: local legacy migration, independent account, encrypted c
  const windows=[],errors=[],requests=[];let offline=false,holdAuth=false,releaseAuth;
  const fixture=JSON.parse(await fs.readFile('tests/fixture.json','utf8')).text;
  const html=await fs.readFile('../../index.html','utf8');
- const scripts=await Promise.all(['sync-config','sync-remote','sync-auth','sync-core','sync','backup-crypto','vault','contract-core','contract-reader','cloud-client','contracts','app'].map(async name=>({name,code:await fs.readFile('../../'+name+'.js','utf8')})));
+ const scripts=await Promise.all(['sync-config','sync-remote','sync-auth','sync-core','sync','backup-crypto','vault','contract-core','contract-reader','contract-url','cloud-client','contracts','app'].map(async name=>({name,code:await fs.readFile('../../'+name+'.js','utf8')})));
  function page({db=new IDBFactory(),saved={},legacy=false}={}){
   const vc=new VirtualConsole();vc.on('jsdomError',e=>errors.push(e.message));
   const dom=new JSDOM(html,{url:'https://app.test/insurance/',runScripts:'outside-only',pretendToBeVisual:true,virtualConsole:vc});windows.push(dom.window);const w=dom.window;
@@ -33,6 +33,11 @@ test('full formal page: local legacy migration, independent account, encrypted c
   const db=await worker.getD1Database('DB');await db.exec((await fs.readFile('migrations/0001_sync.sql','utf8')).replaceAll('\n',' ').replace(/--[^]*?PRAGMA/,'PRAGMA'));
   const a=page({legacy:true});await wait(()=>a.$('#syncDialog').open);assert(!a.$('#vaultGate').open);assert(a.$('#syncStep').textContent.includes('第 1 步'));await login(a,true);assert(a.$('#vaultGate').open);assert(a.$('#vaultAccount').textContent.includes('pageowner'));assert(a.$('#vaultAccount').textContent.includes('第 2 步'));
   a.$('#vaultPassword').value='Vault-Secret-Only-Device-123';a.$('#vaultRepeat').value='Vault-Secret-Only-Device-123';a.$('#legacyConsent').checked=true;await a.$('#vaultForm').onsubmit({preventDefault(){}});assert(!a.$('#vaultGate').open,a.$('#vaultError').textContent);
+  a.$('#importContractUrl').click();a.$('#contractUrl').value='https://fs.hzins.com';await a.$('#contractUrlForm').onsubmit({preventDefault(){}});assert(a.$('#contractUrlError').textContent.includes('域名'));assert.equal(a.$('#contractUrl').value,'');a.$('#cancelContractUrl').click();
+  const originalFetch=a.w.fetch,originalRead=a.w.ContractReader.read;
+  a.w.fetch=async(url,opts)=>{assert.equal(url,'https://fs.hzins.com/sample.pdf?token=private-test-token');assert.equal(opts.credentials,'omit');return new Response('%PDF-1.7\nfixture',{headers:{'content-type':'application/pdf'}})};
+  a.w.ContractReader.read=async files=>{assert.equal(files[0].name,'网址导入合同.pdf');return {sources:[{name:files[0].name,type:'application/pdf',data:btoa('%PDF-1.7\nfixture')}],pages:[{page:1,source:0,sourcePage:1,text:fixture,ocr:false}]}};
+  a.$('#importContractUrl').click();a.$('#contractUrl').value='https://fs.hzins.com/sample.pdf?token=private-test-token';await a.$('#contractUrlForm').onsubmit({preventDefault(){}});assert(a.$('#contractImport').open);assert.equal(a.$('#contractCount').textContent,'0');assert.equal(a.$('#contractUrl').value,'');assert(!JSON.stringify(a.w.insuranceSyncHooks.current()).includes('private-test-token'));a.$('#cancelContract').click();a.w.fetch=originalFetch;a.w.ContractReader.read=originalRead;
   assert.equal(a.$('#tryContract'),null);assert.equal(a.$('#modeBtn'),null);a.$('#contractFiles').onchange({target:{files:[new a.w.File([fixture.replaceAll('示例守护重大疾病保险','导入验证重疾保险')],'验证.txt',{type:'text/plain'})],value:''}});await wait(()=>!a.$('#contractReview').hidden);a.$('#confirmExtraction').checked=true;await a.$('#saveContract').onclick();assert.equal(a.$('#contractCount').textContent,'1');
   await wait(()=>a.$('#syncMessage').textContent.includes('已同步'));assert(a.$('#syncStatus').textContent.includes('pageowner'));
   assert(!requests.join('').includes('Vault-Secret-Only'));assert(!requests.join('').includes('旧本机记录'));assert(!requests.join('').includes('测试甲'));
