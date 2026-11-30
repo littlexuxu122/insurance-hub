@@ -2,3 +2,14 @@
 *备份*
 *.txt
 .DS_Store
+
+# Local service credentials and unused provider prototype
+.wrangler/
+.local/
+node_modules/
+.dev.vars*
+.env*
+*secrets*.json
+vendor/supabase.min.js
+vendor/SUPABASE-LICENSE
+backend/001_encrypted_sync.sql

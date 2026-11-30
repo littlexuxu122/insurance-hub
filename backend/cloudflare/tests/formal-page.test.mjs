@@ -1,0 +1,50 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs/promises';
+import vm from 'node:vm';
+import {webcrypto} from 'node:crypto';
+import {build} from 'esbuild';
+import {createRequire} from 'node:module';
+import {Miniflare,convertV4MiniflareOptions} from 'miniflare';
+const require=createRequire(import.meta.url);
+const {JSDOM,VirtualConsole}=require('jsdom');
+const {IDBFactory}=require('fake-indexeddb');
+const wait=async f=>{for(let n=0;n<400;n++){if(await f())return;await new Promise(r=>setTimeout(r,15))}throw Error('page timeout')};
+test('full formal page: local legacy migration, independent account, encrypted contract sync to phone and refresh',async()=>{
+ const bundle=await build({entryPoints:['worker.js'],bundle:true,write:false,format:'esm'});
+ const worker=new Miniflare(convertV4MiniflareOptions({modules:true,script:bundle.outputFiles[0].text,compatibilityDate:'2026-11-30',d1Databases:{DB:'page-flow'},bindings:{AUTH_PEPPER:'page-test-only-secret-'.repeat(3),REGISTRATION_CODE:'page-invite',ALLOWED_ORIGINS:'https://app.test'}}));
+ const windows=[],errors=[],requests=[];let offline=false;
+ const html=await fs.readFile('../../index.html','utf8');
+ const scripts=await Promise.all(['sync-config','sync-remote','sync-auth','sync-core','sync','backup-crypto','vault','contract-core','contract-reader','cloud-client','contracts','app'].map(async name=>({name,code:await fs.readFile('../../'+name+'.js','utf8')})));
+ function page({db=new IDBFactory(),saved={},legacy=false}={}){
+  const vc=new VirtualConsole();vc.on('jsdomError',e=>errors.push(e.message));
+  const dom=new JSDOM(html,{url:'https://app.test/insurance/',runScripts:'outside-only',pretendToBeVisual:true,virtualConsole:vc});windows.push(dom.window);const w=dom.window;
+  Object.defineProperty(w,'crypto',{value:webcrypto});w.TextEncoder=TextEncoder;w.TextDecoder=TextDecoder;w.indexedDB=db;w.File=File;
+  w.HTMLDialogElement.prototype.showModal=function(){this.open=true};w.HTMLDialogElement.prototype.close=function(){this.open=false;this.dispatchEvent(new w.Event('close'))};
+  w.fetch=async(url,opts)=>{if(offline)throw Error('模拟断网');requests.push(opts?.body||'');return worker.dispatchFetch(url,{...opts,headers:{...opts?.headers,Origin:'https://app.test'}})};
+  for(const [k,v] of Object.entries(saved))w.localStorage.setItem(k,v);
+  if(legacy)w.localStorage.setItem('insurance-hub-v1',JSON.stringify([{member:'虚构家人',name:'旧本机记录',type:'医疗险'}]));
+  for(const {name,code} of scripts){vm.runInContext(code,dom.getInternalVMContext());if(name==='sync-config')w.INSURANCE_SYNC_CONFIG={url:'https://formal-test.workers.dev'}}
+  return {w,db,$:s=>w.document.querySelector(s)};
+ }
+ async function login(p,signup){p.$('#syncUsername').value='pageowner';p.$('#syncLoginPassword').value='Different-Login-Password-123';p.$('#syncRegister').checked=signup;p.$('#syncInvite').value='page-invite';await p.$('#syncLogin').onsubmit({preventDefault(){}});assert(p.$('#syncIdentity').textContent.includes('pageowner'),p.$('#syncMessage').textContent)}
+ try{
+  const db=await worker.getD1Database('DB');await db.exec((await fs.readFile('migrations/0001_sync.sql','utf8')).replaceAll('\n',' ').replace(/--[^]*?PRAGMA/,'PRAGMA'));
+  const a=page({legacy:true});await wait(()=>a.$('#vaultGate').open);
+  a.$('#vaultPassword').value='Vault-Secret-Only-Device-123';a.$('#vaultRepeat').value='Vault-Secret-Only-Device-123';a.$('#legacyConsent').checked=true;await a.$('#vaultForm').onsubmit({preventDefault(){}});assert(!a.$('#vaultGate').open,a.$('#vaultError').textContent);
+  a.$('#tryContract').click();await wait(()=>!a.$('#contractReview').hidden);a.$('#confirmExtraction').checked=true;await a.$('#saveContract').onclick();assert.equal(a.$('#contractCount').textContent,'1');
+  await login(a,true);await a.$('#enableSync').onclick();assert(a.$('#syncMessage').textContent.includes('已同步'),a.$('#syncMessage').textContent);
+  assert(!requests.join('').includes('Vault-Secret-Only'));assert(!requests.join('').includes('旧本机记录'));assert(!requests.join('').includes('测试甲'));
+  const b=page();await wait(()=>b.$('#vaultGate').open);await login(b,false);await b.$('#enableSync').onclick();assert(!b.$('#syncConnect').hidden);
+  b.$('#syncPassword').value='wrong';b.$('#syncMergeConsent').checked=true;await b.$('#syncConnect').onsubmit({preventDefault(){}});assert.equal(await b.w.PrivateVault.read(),undefined);
+  b.$('#syncPassword').value='Vault-Secret-Only-Device-123';b.$('#syncMergeConsent').checked=true;await b.$('#syncConnect').onsubmit({preventDefault(){}});assert(!b.$('#vaultGate').open,b.$('#syncMessage').textContent);assert.equal(b.$('#contractCount').textContent,'1');assert(b.$('#cards').textContent.includes('旧本机记录'));
+  // Change the encrypted state offline; the same UI save hook resumes on network.
+  const current=a.w.insuranceSyncHooks.current();current.records[0].name='电脑离线改名';offline=true;await a.w.PrivateVault.persist(current);a.w.insuranceSyncHooks.apply(current);await a.$('#syncNow').onclick();assert(a.$('#syncMessage').textContent.includes('断网'));
+  offline=false;await a.$('#syncNow').onclick();await b.$('#syncNow').onclick();assert(b.$('#cards').textContent.includes('电脑离线改名'),b.$('#syncMessage').textContent);
+  const saved={};for(let n=0;n<b.w.localStorage.length;n++){const k=b.w.localStorage.key(n);saved[k]=b.w.localStorage.getItem(k)}b.w.close();
+  const reopened=page({db:b.db,saved});await wait(()=>reopened.$('#vaultGate').open);reopened.$('#vaultPassword').value='Vault-Secret-Only-Device-123';await reopened.$('#vaultForm').onsubmit({preventDefault(){}});assert.equal(reopened.$('#contractCount').textContent,'1');assert(reopened.$('#cards').textContent.includes('电脑离线改名'));
+  reopened.$('[data-contract]').click();reopened.$('#contractQuestion').value='等待期';reopened.$('#searchContract').click();assert(reopened.$('#contractAnswer').textContent.includes('90日'));
+  const stored=JSON.stringify((await db.prepare('SELECT * FROM chunks').all()).results);assert(!stored.includes('测试甲'));assert(!stored.includes('电脑离线改名'));assert.deepEqual(errors,[]);
+  console.log('PASS full formal HTML: existing data retained, account signup/login, contract synced to second browser, wrong vault password rejected, offline resume, reload persisted, contract questions retained');
+ }finally{windows.forEach(w=>w.close());await worker.dispose()}
+});

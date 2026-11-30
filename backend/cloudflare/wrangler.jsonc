@@ -1,0 +1,21 @@
+{
+  "name": "insurance-hub-sync",
+  "main": "worker.js",
+  "compatibility_date": "2026-11-30",
+  "workers_dev": true,
+  "observability": {
+    "enabled": false
+  },
+  "vars": {
+    "ALLOWED_ORIGINS": "https://littlexuxu122.github.io"
+  },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "insurance-hub-private",
+      "database_id": "e2f1c8fd-1871-444f-91cc-342aa86da36a",
+      "migrations_dir": "migrations"
+    }
+  ],
+  "preview_urls": false
+}

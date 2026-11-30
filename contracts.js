@@ -15,7 +15,7 @@
  const sameContract=(a,b)=>a.sources.length===b.sources.length&&a.sources.every((s,i)=>s.data===b.sources[i].data)&&a.name===b.name&&a.member===b.member;
  function render(){if(!$('#contractList'))return;$('#contractCount').textContent=contracts.length;$('#contractList').innerHTML=contracts.length?contracts.map(c=>`<article class="contract-item"><div><h3>${esc(c.name)}</h3><p>${esc(c.member)} · ${c.pages.length} 页 · ${c.pages.some(p=>p.ocr)?'含本机 OCR 文字':'文字合同'} · 已加密保存</p></div><button data-contract="${esc(c.id)}">查看合同 / 提问</button></article>`).join(''):'<div class="contract-empty">选择 PDF 或合同图片，自动生成待核对档案。<br><small>每次一份合同；支持 PDF、TXT、PNG、JPG、WebP，合计不超过 10 MB。</small></div>'}
  function clearTimers(){clearTimeout(idleTimer);clearTimeout(backgroundTimer)}
- function lock(){abortImport?.abort();abortCloud?.abort();PrivateVault.lock();draft=null;active=null;records=[];contracts=[];for(const id of ['vaultPassword','vaultRepeat','cloudKey','cloudPayload','contractQuestion'])$('#'+id).value='';clearTimers();location.reload()}
+ function lock(){root.InsuranceSync?.stop();abortImport?.abort();abortCloud?.abort();PrivateVault.lock();draft=null;active=null;records=[];contracts=[];for(const id of ['vaultPassword','vaultRepeat','cloudKey','cloudPayload','contractQuestion'])$('#'+id).value='';clearTimers();location.reload()}
  function touch(){if(PrivateVault.isUnlocked()&&Date.now()-lastActivity>=5*60*1000){lock();return}lastActivity=Date.now();clearTimeout(idleTimer);if(PrivateVault.isUnlocked())idleTimer=setTimeout(lock,5*60*1000)}
  async function boot(){
   setup();try{vaultExists=!!(await PrivateVault.read());legacyExists=localStorage.getItem(key)!==null;$('#vaultTitle').textContent=vaultExists?'解锁我的保险资料':'创建本机加密资料库';$('#vaultDescription').textContent=vaultExists?'输入解锁密码后，才能读取合同、保险记录和识别文字。':'设置一个只由你保管的密码。以后导入的合同和保险档案都以密文保存在这台设备。';$('#vaultRepeatLabel').hidden=vaultExists;$('#vaultRepeat').required=!vaultExists;$('#vaultPassword').minLength=vaultExists?1:12;$('#legacyConsentLabel').hidden=!legacyExists;$('#legacyConsent').required=legacyExists;$('#vaultSubmit').textContent=vaultExists?'解锁资料库':'创建并进入';$('#vaultGate').showModal()}catch{$('#vaultError').textContent='本机存储无法访问。请使用正常浏览模式，并允许网站存储。';$('#vaultGate').showModal();$('#vaultSubmit').disabled=true}
@@ -23,7 +23,7 @@
  async function unlock(e){e.preventDefault();$('#vaultError').textContent='';const password=$('#vaultPassword').value;if(!vaultExists&&password!==$('#vaultRepeat').value){$('#vaultError').textContent='两次解锁密码不一致';return}$('#vaultSubmit').disabled=true;try{
   const legacyRaw=localStorage.getItem(key);let legacy=legacyRaw?validate(JSON.parse(legacyRaw)):[];const state=await PrivateVault.unlock(password,{records:legacy,contracts:[]});let next=validate(state.records),docs=validateContracts(state.contracts);
   if(legacyExists){if(!$('#legacyConsent').checked)throw Error('请确认旧版台账迁移');const seen=new Set(next.map(signature));next.push(...legacy.filter(r=>!seen.has(signature(r))));await PrivateVault.persist({records:next,contracts:docs});localStorage.removeItem(key)}
-  records=next;contracts=docs;storageReadFailed=false;$('#vaultPassword').value='';$('#vaultRepeat').value='';$('#vaultGate').close();renderApp();touch();
+  records=next;contracts=docs;storageReadFailed=false;$('#vaultPassword').value='';$('#vaultRepeat').value='';$('#vaultGate').close();renderApp();touch();root.InsuranceSync?.unlocked();
  }catch(err){PrivateVault.lock();$('#vaultError').textContent=err.message||'解锁失败，原资料未改变'}finally{$('#vaultSubmit').disabled=false}}
  function renderApp(){root.renderInsuranceApp()}
  function showReviewPage(){if(!draft)return;const n=Number($('#reviewPage').value),raw=draft.pages.find(p=>p.page===n);$('#redactionPreview').textContent=draft.safePages.find(p=>p.page===n)?.text||'';$('#rawReview').textContent=raw?.text||''}
@@ -53,5 +53,5 @@
   $('#cloudPayload').oninput=()=>$('#cloudConsent').checked=false;$('#cloudForm').onsubmit=sendCloud;$('#cloudReview').addEventListener('close',()=>{abortCloud?.abort();$('#cloudKey').value='';$('#cloudPayload').value='';$('#cloudConsent').checked=false});
   $('#tryContract').onclick=()=>importFiles([new File(['产品名称：示例守护重大疾病保险\n保险公司：示例保险公司\n被保险人：测试甲\n身份证号：110101199001011234\n手机号：13800138000\n保费：3000元\n缴费方式：年交\n缴费年限：20年\n保障期限：终身\n重大疾病保险金：30万元\n等待期：自合同生效之日起90日。等待期内发生疾病的处理以本合同约定为准。\n责任免除：因故意自伤导致的保险事故不承担保险责任。\n此文本全部虚构，仅演示本机识别与脱敏，不对应真实产品。'],'虚构合同.txt',{type:'text/plain'})]);
  }
- root.ContractUI={boot,render,validateContracts,sameContract,lock};
+ root.ContractUI={boot,render,validateContracts,sameContract,lock,syncOpened(){vaultExists=true;$('#vaultPassword').value='';$('#vaultRepeat').value='';$('#vaultGate').close();touch()}};
 })(globalThis);
