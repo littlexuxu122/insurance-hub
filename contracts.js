@@ -1,5 +1,21 @@
 (function(root){
  let draft=null,active=null,abortImport=null,abortCloud=null,idleTimer,backgroundTimer,vaultExists=false,legacyExists=false,hiddenAt=0,lastActivity=Date.now();
+ const legacyDemoText='产品名称：示例守护重大疾病保险\n保险公司：示例保险公司\n被保险人：测试甲\n身份证号：110101199001011234\n手机号：13800138000\n保费：3000元\n缴费方式：年交\n缴费年限：20年\n保障期限：终身\n重大疾病保险金：30万元\n等待期：自合同生效之日起90日。等待期内发生疾病的处理以本合同约定为准。\n责任免除：因故意自伤导致的保险事故不承担保险责任。\n此文本全部虚构，仅演示本机识别与脱敏，不对应真实产品。';
+ const isLegacyDemo=d=>d.sources.length===1&&d.sources[0].type==='text/plain'&&d.sources[0].data===PrivateVault.toBase64(new TextEncoder().encode(legacyDemoText));
+ const showTests=()=>!!$('#showTestData')?.checked;
+ const visibleContracts=()=>showTests()?contracts:contracts.filter(d=>!isLegacyDemo(d));
+ function visibleRecords(items){
+  if(showTests())return items;
+  const hidden=new Set();
+  for(const doc of contracts.filter(isLegacyDemo)){
+   const extracted=ContractCore.extract([{page:1,text:legacyDemoText}]);
+   const fields=Object.fromEntries(Object.entries(extracted.fields).map(([k,v])=>[k,v.value]));
+   const benefits=extracted.benefits.filter(b=>!b.excluded&&!b.optional).map(({kind,name,amount,conditions})=>({kind,name,amount,conditions}));
+   const expected=validate([{...fields,member:doc.member,name:doc.name,type:extracted.type,channel:'待确认',note:'由本机合同提取；摘要经核对，具体条件以原文为准。',benefits}])[0];
+   hidden.add(signature(expected));
+  }
+  return items.filter(r=>!hidden.has(signature(r)));
+ }
  const labels={name:'保险名称',company:'保险公司',premium:'每期保费',frequency:'缴费频率',paymentTerm:'缴费期限',term:'保障期限',startDate:'生效日期'};
  const knownNames=()=>records.flatMap(r=>[r.member,r.policyholder,r.beneficiary]).filter(s=>s&&s.length>=2);
  function safePages(doc){return doc.pages.map(p=>({...p,text:ContractCore.redact(p.text,[...knownNames(),...(doc.extraSecrets||[])]).text}))}
@@ -13,7 +29,7 @@
   });
  }
  const sameContract=(a,b)=>a.sources.length===b.sources.length&&a.sources.every((s,i)=>s.data===b.sources[i].data)&&a.name===b.name&&a.member===b.member;
- function render(){if(!$('#contractList'))return;$('#contractCount').textContent=contracts.length;$('#contractList').innerHTML=contracts.length?contracts.map(c=>`<article class="contract-item"><div><h3>${esc(c.name)}</h3><p>${esc(c.member)} · ${c.pages.length} 页 · ${c.pages.some(p=>p.ocr)?'含本机 OCR 文字':'文字合同'} · 已加密保存</p></div><button data-contract="${esc(c.id)}">查看合同 / 提问</button></article>`).join(''):'<div class="contract-empty">选择 PDF 或合同图片，自动生成待核对档案。<br><small>每次一份合同；支持 PDF、TXT、PNG、JPG、WebP，合计不超过 10 MB。</small></div>'}
+ function render(){if(!$('#contractList'))return;const visible=visibleContracts();$('#testDataOption').hidden=!contracts.some(isLegacyDemo);$('#contractCount').textContent=visible.length;$('#contractList').innerHTML=visible.length?visible.map(c=>`<article class="contract-item"><div><h3>${esc(c.name)}</h3><p>${esc(c.member)} · ${c.pages.length} 页 · ${c.pages.some(p=>p.ocr)?'含本机 OCR 文字':'文字合同'} · 已加密保存</p></div><button data-contract="${esc(c.id)}">查看合同 / 提问</button></article>`).join(''):'<div class="contract-empty">选择 PDF 或合同图片，自动生成待核对档案。<br><small>每次一份合同；支持 PDF、TXT、PNG、JPG、WebP，合计不超过 10 MB。</small></div>'}
  function clearTimers(){clearTimeout(idleTimer);clearTimeout(backgroundTimer)}
  function lock(){root.InsuranceSync?.stop();abortImport?.abort();abortCloud?.abort();PrivateVault.lock();draft=null;active=null;records=[];contracts=[];for(const id of ['vaultPassword','vaultRepeat','cloudKey','cloudPayload','contractQuestion'])$('#'+id).value='';clearTimers();location.reload()}
  function touch(){if(PrivateVault.isUnlocked()&&Date.now()-lastActivity>=5*60*1000){lock();return}lastActivity=Date.now();clearTimeout(idleTimer);if(PrivateVault.isUnlocked())idleTimer=setTimeout(lock,5*60*1000)}
@@ -35,7 +51,7 @@
   const name=$('#contractName').value.trim(),owner=$('#contractMember').value.trim();if(!name||!owner)throw Error('请补充档案名称和归属称呼，其余可保留待核对。');const values={};document.querySelectorAll('[data-candidate]').forEach(el=>values[el.dataset.candidate]=el.value.trim());if(values.startDate){const m=values.startDate.match(/(\d{4})[年/.-](\d{1,2})[月/.-](\d{1,2})/);values.startDate=m?`${m[1]}-${m[2].padStart(2,'0')}-${m[3].padStart(2,'0')}`:''}
   const benefits=[...document.querySelectorAll('[data-benefit]:checked')].map(el=>{const b=draft.extracted.benefits[Number(el.dataset.benefit)];return {kind:b.kind,name:b.name,amount:b.amount,conditions:b.conditions}});
   const record=validate([{...values,id:crypto.randomUUID(),member:owner,name,type:draft.extracted.type,channel:'待确认',note:'由本机合同提取；摘要经核对，具体条件以原文为准。',benefits}])[0];
-  const doc=validateContracts([{...draft,name,member:owner,extraSecrets:$('#extraSecrets').value.split('\n').map(s=>s.trim()).filter(Boolean)}])[0];if(contracts.some(c=>sameContract(c,doc)))throw Error('这份合同已经保存，请直接打开已有合同。');const nextDocs=validateContracts([...contracts,doc]);if(!await save([...records,record],nextDocs))throw Error('保存失败，请检查本机存储。');draft=null;$('#contractReview').hidden=true;$('#rawReview').textContent='';$('#redactionPreview').textContent='';$('#contractImport').close();demo=false;renderApp();toast('合同、原件和档案已加密保存');
+  const doc=validateContracts([{...draft,name,member:owner,extraSecrets:$('#extraSecrets').value.split('\n').map(s=>s.trim()).filter(Boolean)}])[0];if(contracts.some(c=>sameContract(c,doc)))throw Error('这份合同已经保存，请直接打开已有合同。');const nextDocs=validateContracts([...contracts,doc]);if(!await save([...records,record],nextDocs))throw Error('保存失败，请检查本机存储。');draft=null;$('#contractReview').hidden=true;$('#rawReview').textContent='';$('#redactionPreview').textContent='';$('#contractImport').close();renderApp();toast('合同、原件和档案已加密保存');
  }catch(err){$('#contractError').textContent=err.message}finally{btn.disabled=false}}
  function openContract(id){active=contracts.find(c=>c.id===id);if(!active)return;$('#contractDetailTitle').textContent=active.name;$('#contractMeta').textContent=`${active.member} · ${active.pages.length} 页 · 原件只在本机解密查看`;$('#contractQuestion').value='';$('#contractAnswer').innerHTML='';$('#originalText').textContent='选择页码后可在本机查看原文。';$('#originalCanvas').hidden=true;$('#originalCanvas').width=$('#originalCanvas').height=0;$('#originalPage').innerHTML=active.pages.map(p=>`<option value="${p.page}">第 ${p.page} 页${p.ocr?'（OCR）':''}</option>`).join('');$('#contractDetail').showModal()}
  function findSources(){if(!active)return [];const q=$('#contractQuestion').value.trim();if(!q){$('#contractAnswer').textContent='先输入想了解的问题。';return []}const sources=ContractCore.retrieve(safePages(active),q);$('#contractAnswer').innerHTML=sources.length?'<p class="hint">以下是本地匹配的原文片段，不是理赔结论。检索可能遗漏关联条款，请同时核对免责、定义及实际投保选择。</p>'+sources.map(s=>`<article class="contract-source"><button data-source-page="${s.page}">核对第 ${s.page} 页</button><p>${esc(s.text)}</p></article>`).join(''):'<p class="hint">没有找到足够相关的原文。请换一个关键词或逐页核对；未找到不表示没有保障。</p>';return sources}
@@ -43,6 +59,7 @@
  async function sendCloud(e){e.preventDefault();if(!active)return;$('#cloudError').textContent='';const payload=$('#cloudPayload').value;const apiKey=$('#cloudKey').value.trim();$('#cloudKey').value='';$('#sendCloud').disabled=true;abortCloud=new AbortController();const timeout=setTimeout(()=>abortCloud?.abort(),90000);try{const text=await CloudClient.ask({payload,apiKey,model:$('#cloudModel').value.trim(),confirmed:$('#cloudConsent').checked,signal:abortCloud.signal});if(!PrivateVault.isUnlocked())return;$('#cloudReview').close();const answer=document.createElement('section');answer.className='contract-source';const heading=document.createElement('strong');heading.textContent='AI 对已确认片段的解释 · 请核对页码原文';const body=document.createElement('p');body.className='cloud-answer';body.textContent=text;answer.append(heading,body);$('#contractAnswer').prepend(answer)}catch(err){$('#cloudError').textContent=err.name==='AbortError'?'请求已取消或超时，未自动重发。':err.message}finally{clearTimeout(timeout);abortCloud=null;$('#sendCloud').disabled=false;$('#cloudConsent').checked=false}}
  async function showOriginal(){if(!active)return;$('#originalText').textContent='正在本机读取…';const canvas=$('#originalCanvas');canvas.hidden=true;try{const text=await ContractReader.showOriginal(active,Number($('#originalPage').value),canvas);$('#originalText').textContent=text||'此页未识别到文字，请核对图像。';canvas.hidden=!canvas.width}catch(err){$('#originalText').textContent=err.message}}
  function setup(){
+  $('#showTestData').onchange=renderApp;
   $('#vaultGate').addEventListener('cancel',e=>e.preventDefault());$('#vaultForm').onsubmit=unlock;$('#lockVault').onclick=lock;
   ['pointerdown','keydown','touchstart'].forEach(event=>document.addEventListener(event,touch,{passive:true}));document.addEventListener('visibilitychange',()=>{clearTimeout(backgroundTimer);if(document.hidden&&PrivateVault.isUnlocked()){hiddenAt=Date.now();document.documentElement.classList.add('privacy-hidden');backgroundTimer=setTimeout(lock,60000)}else{if(hiddenAt&&Date.now()-hiddenAt>=60000&&PrivateVault.isUnlocked()){lock();return}hiddenAt=0;document.documentElement.classList.remove('privacy-hidden');touch()}});
   for(const id of ['importContract','importContractHero','addMobile'])$('#'+id).onclick=()=>$('#contractFiles').click();$('#contractFiles').onchange=e=>{const files=[...e.target.files];e.target.value='';if(files.length)importFiles(files)};
@@ -51,7 +68,6 @@
   $('#contractList').onclick=e=>{const b=e.target.closest('[data-contract]');if(b)openContract(b.dataset.contract)};$('#searchContract').onclick=findSources;$('#prepareCloud').onclick=prepareCloud;$('#showOriginal').onclick=showOriginal;$('#originalPage').onchange=()=>{$('#originalText').textContent='点击显示，核对此页原件。';$('#originalCanvas').hidden=true};
   $('#contractAnswer').onclick=e=>{const b=e.target.closest('[data-source-page]');if(b){$('#originalPage').value=b.dataset.sourcePage;showOriginal()}};
   $('#cloudPayload').oninput=()=>$('#cloudConsent').checked=false;$('#cloudForm').onsubmit=sendCloud;$('#cloudReview').addEventListener('close',()=>{abortCloud?.abort();$('#cloudKey').value='';$('#cloudPayload').value='';$('#cloudConsent').checked=false});
-  $('#tryContract').onclick=()=>importFiles([new File(['产品名称：示例守护重大疾病保险\n保险公司：示例保险公司\n被保险人：测试甲\n身份证号：110101199001011234\n手机号：13800138000\n保费：3000元\n缴费方式：年交\n缴费年限：20年\n保障期限：终身\n重大疾病保险金：30万元\n等待期：自合同生效之日起90日。等待期内发生疾病的处理以本合同约定为准。\n责任免除：因故意自伤导致的保险事故不承担保险责任。\n此文本全部虚构，仅演示本机识别与脱敏，不对应真实产品。'],'虚构合同.txt',{type:'text/plain'})]);
  }
- root.ContractUI={boot,render,validateContracts,sameContract,lock,syncOpened(){vaultExists=true;$('#vaultPassword').value='';$('#vaultRepeat').value='';$('#vaultGate').close();touch()}};
+ root.ContractUI={boot,render,visibleRecords,visibleContracts,validateContracts,sameContract,lock,syncOpened(){vaultExists=true;$('#vaultPassword').value='';$('#vaultRepeat').value='';$('#vaultGate').close();touch()}};
 })(globalThis);
